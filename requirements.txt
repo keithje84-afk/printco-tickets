@@ -1,0 +1,6 @@
+streamlit
+psycopg2-binary
+fpdf2
+pandas
+openpyxl
+pypdfium2
