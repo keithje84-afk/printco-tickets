@@ -55,16 +55,21 @@ def embed_printable_pdf(pdf_bytes: bytes, filename: str = "Tickets.pdf", key_pre
                 const bytes = new Uint8Array(bin.length);
                 for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
                 const url = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
-                const win = window.open(url, "_blank");
-                if (win) {{
-                    win.onload = () => {{
-                        win.onafterprint = () => win.close();
-                        win.print();
-                    }};
+                let frame = document.getElementById("hidden-print-frame");
+                if (!frame) {{
+                    frame = document.createElement("iframe");
+                    frame.id = "hidden-print-frame";
+                    frame.style.display = "none";
+                    document.body.appendChild(frame);
                 }}
+                frame.onload = () => {{
+                    frame.contentWindow.focus();
+                    frame.contentWindow.print();
+                }};
+                frame.src = url;
             }}
-
             </script>""",
+
             height=46,
         )
     with c_dl:
@@ -109,22 +114,27 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None, sample_bytes:
             fname = f"Job_{int(job_rec['job_no'])}_El{job_rec['element_no']}.pdf"
             st.components.v1.html(
                 f"""<button onclick="printPdf()" style="width:100%; height:40px; background:#ff4b4b; color:white; border:none; border-radius:6px; font-weight:600; font-size:15px; cursor:pointer;">🖨️ Print Tickets Now</button>
-                <script>
-                function printPdf() {{
+            <script>
+            function printPdf() {{
                 const bin = atob("{b64}");
                 const bytes = new Uint8Array(bin.length);
                 for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
                 const url = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
-                const win = window.open(url, "_blank");
-                if (win) {{
-                    win.onload = () => {{
-                        win.onafterprint = () => win.close();
-                        win.print();
-                    }};
+                let frame = document.getElementById("hidden-print-frame");
+                if (!frame) {{
+                    frame = document.createElement("iframe");
+                    frame.id = "hidden-print-frame";
+                    frame.style.display = "none";
+                    document.body.appendChild(frame);
                 }}
+                frame.onload = () => {{
+                    frame.contentWindow.focus();
+                    frame.contentWindow.print();
+                }};
+                frame.src = url;
             }}
+            </script>""",
 
-                </script>""",
                 height=48,
             )
             st.download_button("⬇️ Download PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", use_container_width=True, key="dlg_dl")
