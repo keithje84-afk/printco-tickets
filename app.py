@@ -73,16 +73,21 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None):
     st.success(f"Job **{int(job_rec['job_no'])}** — Element **{job_rec['element_no']}** saved.")
     if pdf_bytes:
         fname = f"Job_{int(job_rec['job_no'])}_El{job_rec['element_no']}.pdf"
-        st.download_button("⬇️ Download Tickets PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", use_container_width=True)
-        embed_printable_pdf(pdf_bytes, height=400)
+        st.download_button("⬇️ Download / Print Tickets PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", type="primary", use_container_width=True)
+        render_view_only_pdf(pdf_bytes)
     st.write("**Next step:**")
     c1, c2, c3 = st.columns(3)
-    if c1.button("➕ Add Element", type="primary", use_container_width=True):
+    if c1.button("➕ Add Element", use_container_width=True):
         reset_for_next_element(job_rec)
         st.rerun()
     if c2.button("🆕 New Job", use_container_width=True):
         reset_for_new_job()
         st.rerun()
+    if c3.button("🏠 Main Menu", use_container_width=True):
+        reset_for_new_job()
+        st.session_state.page = "Main Menu"
+        st.rerun()
+
     if c3.button("🏠 Main Menu", use_container_width=True):
         reset_for_new_job()
         st.session_state.page = "Main Menu"
@@ -309,7 +314,9 @@ elif page == "Search & Reprint":
                 )
                 pdf_bytes = generate_combined_tickets_pdf(sel_job, extra_prd, extra_pap, is_reprint=True)
                 st.success("Reprint recorded in log!")
-                embed_printable_pdf(pdf_bytes, height=550)
+                                st.download_button("⬇️ Download / Print Reprint PDF", data=pdf_bytes, file_name=f"REPRINT_Job_{int(sel_job['job_no'])}_El{sel_job['element_no']}.pdf", mime="application/pdf", type="primary")
+                render_view_only_pdf(pdf_bytes)
+
 elif page == "View All Jobs":
     st.header("Existing Jobs")
     rows = run_query(
