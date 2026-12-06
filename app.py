@@ -314,7 +314,7 @@ elif page == "Search & Reprint":
                 )
                 pdf_bytes = generate_combined_tickets_pdf(sel_job, extra_prd, extra_pap, is_reprint=True)
                 st.success("Reprint recorded in log!")
-                                st.download_button("⬇️ Download / Print Reprint PDF", data=pdf_bytes, file_name=f"REPRINT_Job_{int(sel_job['job_no'])}_El{sel_job['element_no']}.pdf", mime="application/pdf", type="primary")
+                st.download_button("⬇️ Download / Print Reprint PDF", data=pdf_bytes, file_name=f"REPRINT_Job_{int(sel_job['job_no'])}_El{sel_job['element_no']}.pdf", mime="application/pdf", type="primary")
                 render_view_only_pdf(pdf_bytes)
 
 elif page == "View All Jobs":
