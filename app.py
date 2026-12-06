@@ -76,17 +76,18 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None):
         st.download_button("⬇️ Download / Print Tickets PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", type="primary", use_container_width=True)
         render_view_only_pdf(pdf_bytes)
     st.write("**Next step:**")
-        c1, c2, c3 = st.columns(3)
-        if c1.button("➕ Add Element", use_container_width=True, key="dlg_add_el"):
-            reset_for_next_element(job_rec)
-            st.rerun()
-        if c2.button("🆕 New Job", use_container_width=True, key="dlg_new_job"):
-            reset_for_new_job()
-            st.rerun()
-        if c3.button("🏠 Main Menu", use_container_width=True, key="dlg_main_menu"):
-            reset_for_new_job()
-            st.session_state.page = "Main Menu"
-            st.rerun()
+    c1, c2, c3 = st.columns(3)
+    if c1.button("➕ Add Element", use_container_width=True, key="dlg_add_el"):
+        reset_for_next_element(job_rec)
+        st.rerun()
+    if c2.button("🆕 New Job", use_container_width=True, key="dlg_new_job"):
+        reset_for_new_job()
+        st.rerun()
+    if c3.button("🏠 Main Menu", use_container_width=True, key="dlg_main_menu"):
+        reset_for_new_job()
+        st.session_state.page = "Main Menu"
+        st.rerun()
+
 
 
     if c3.button("🏠 Main Menu", use_container_width=True):
