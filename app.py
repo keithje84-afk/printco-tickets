@@ -32,10 +32,28 @@ for key, default in [
     if key not in st.session_state:
         st.session_state[key] = default
 
-def embed_printable_pdf(pdf_bytes: bytes, height: int = 430):
+def embed_printable_pdf(pdf_bytes: bytes, height: int = 440):
     b64 = base64.b64encode(pdf_bytes).decode("utf-8")
-    html = f'<iframe src="data:application/pdf;base64,{b64}" width="100%" height="{height}px" style="border:1px solid #ccc; border-radius:6px;"></iframe>'
-    st.markdown(html, unsafe_allow_html=True)
+    html = f"""
+    <div id="pdf-box" style="width:100%; height:{height}px; border:1px solid #ccc; border-radius:6px; overflow:hidden;"></div>
+    <script>
+      const b64 = "{b64}";
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], {{ type: "application/pdf" }});
+      const url = URL.createObjectURL(blob);
+      const iframe = document.createElement("iframe");
+      iframe.src = url;
+      iframe.style.width = "100%";
+      iframe.style.height = "100%";
+      iframe.style.border = "none";
+      document.getElementById("pdf-box").appendChild(iframe);
+    </script>
+    """
+    st.components.v1.html(html, height=height + 6)
+
 
 def render_view_only_pdf(pdf_bytes: bytes):
     doc = pdfium.PdfDocument(pdf_bytes)
@@ -72,9 +90,7 @@ def reset_for_new_job():
 def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None):
     st.success(f"Job **{int(job_rec['job_no'])}** — Element **{job_rec['element_no']}** saved.")
     if pdf_bytes:
-        fname = f"Job_{int(job_rec['job_no'])}_El{job_rec['element_no']}.pdf"
-        st.download_button("⬇️ Download / Print Tickets PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", type="primary", use_container_width=True)
-        render_view_only_pdf(pdf_bytes)
+        embed_printable_pdf(pdf_bytes, height=420)
     st.write("**Next step:**")
     c1, c2, c3 = st.columns(3)
     if c1.button("➕ Add Element", use_container_width=True, key="dlg_add_el"):
@@ -87,8 +103,6 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None):
         reset_for_new_job()
         st.session_state.page = "Main Menu"
         st.rerun()
-
-
 
     if c3.button("🏠 Main Menu", use_container_width=True):
         reset_for_new_job()
