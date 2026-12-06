@@ -318,7 +318,6 @@ elif page == "Input New Job":
                 sample_pdf = generate_combined_tickets_pdf(rec, 1, 1, is_reprint=False)
                 st.session_state.last_pdf_bytes = pdf_bytes
                 show_completion_dialog(rec, pdf_bytes, sample_pdf)
-
             else:
                 run_query(
                     "INSERT INTO print_log (element_id, action_type, reason, prd_copies, pap_copies, actioned_by) VALUES (%s, 'Saved (No Print)', 'Saved Only', 0, 0, %s)",
@@ -355,8 +354,6 @@ elif page == "Search & Reprint":
                 sample_pdf = generate_combined_tickets_pdf(sel_job, 1, 1, is_reprint=True)
                 st.success("Reprint recorded in log!")
                 embed_printable_pdf(pdf_bytes, filename=f"REPRINT_Job_{int(sel_job['job_no'])}_El{sel_job['element_no']}.pdf", key_prefix="rep", sample_bytes=sample_pdf)
-
-
 elif page == "View All Jobs":
     st.header("Existing Jobs")
     rows = run_query(
