@@ -43,35 +43,47 @@ def render_pdf_images(pdf_bytes: bytes, view_only: bool = False, img_width: int 
         pil_img.save(buf, format="PNG")
         st.image(buf.getvalue(), caption=f"Page {idx + 1} of {len(doc)}{note}", width=img_width)
 
+def build_print_button_html(pdf_bytes: bytes, label: str = "🖨️ Print Tickets Now", height: int = 38) -> str:
+    doc = pdfium.PdfDocument(pdf_bytes)
+    imgs_html = []
+    for idx in range(len(doc)):
+        bitmap = doc[idx].render(scale=2.2)
+        buf = io.BytesIO()
+        bitmap.to_pil().save(buf, format="PNG")
+        b64_img = base64.b64encode(buf.getvalue()).decode("utf-8")
+        imgs_html.append(f'<img src="data:image/png;base64,{b64_img}" style="width:100%; display:block; page-break-after:always;"/>')
+    all_imgs = "".join(imgs_html)
+    return f"""
+    <button onclick="printImgs()" style="width:100%; height:{height}px; background:#ff4b4b; color:white; border:none; border-radius:6px; font-weight:600; font-size:14px; cursor:pointer;">{label}</button>
+    <div id="print-src" style="display:none;">{all_imgs}</div>
+    <script>
+    function printImgs() {{
+        let frame = document.getElementById("hidden-print-frame");
+        if (!frame) {{
+            frame = document.createElement("iframe");
+            frame.id = "hidden-print-frame";
+            frame.style.position = "fixed";
+            frame.style.width = "0";
+            frame.style.height = "0";
+            frame.style.border = "0";
+            document.body.appendChild(frame);
+        }}
+        const d = frame.contentWindow.document;
+        d.open();
+        d.write('<html><head><style>@page{{margin:0;size:auto;}}body{{margin:0;}}</style></head><body>' + document.getElementById("print-src").innerHTML + '</body></html>');
+        d.close();
+        setTimeout(() => {{
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+        }}, 250);
+    }}
+    </script>
+    """
+
 def embed_printable_pdf(pdf_bytes: bytes, filename: str = "Tickets.pdf", key_prefix: str = "prt", sample_bytes: bytes | None = None):
-    b64 = base64.b64encode(pdf_bytes).decode("utf-8")
     c_prt, c_dl = st.columns(2)
     with c_prt:
-        st.components.v1.html(
-            f"""<button onclick="printPdf()" style="width:100%; height:38px; background:#ff4b4b; color:white; border:none; border-radius:6px; font-weight:600; font-size:14px; cursor:pointer;">🖨️ Print Tickets Now</button>
-            <script>
-            function printPdf() {{
-                const bin = atob("{b64}");
-                const bytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                const url = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
-                let frame = document.getElementById("hidden-print-frame");
-                if (!frame) {{
-                    frame = document.createElement("iframe");
-                    frame.id = "hidden-print-frame";
-                    frame.style.display = "none";
-                    document.body.appendChild(frame);
-                }}
-                frame.onload = () => {{
-                    frame.contentWindow.focus();
-                    frame.contentWindow.print();
-                }};
-                frame.src = url;
-            }}
-            </script>""",
-
-            height=46,
-        )
+        st.components.v1.html(build_print_button_html(pdf_bytes, "🖨️ Print Tickets Now", height=38), height=46)
     with c_dl:
         st.download_button("⬇️ Download PDF", data=pdf_bytes, file_name=filename, mime="application/pdf", use_container_width=True, key=f"{key_prefix}_dl")
     render_pdf_images(sample_bytes or pdf_bytes, view_only=False, img_width=460)
@@ -110,33 +122,8 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None, sample_bytes:
 
     with right_col:
         if pdf_bytes:
-            b64 = base64.b64encode(pdf_bytes).decode("utf-8")
             fname = f"Job_{int(job_rec['job_no'])}_El{job_rec['element_no']}.pdf"
-            st.components.v1.html(
-                f"""<button onclick="printPdf()" style="width:100%; height:40px; background:#ff4b4b; color:white; border:none; border-radius:6px; font-weight:600; font-size:15px; cursor:pointer;">🖨️ Print Tickets Now</button>
-            <script>
-            function printPdf() {{
-                const bin = atob("{b64}");
-                const bytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                const url = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
-                let frame = document.getElementById("hidden-print-frame");
-                if (!frame) {{
-                    frame = document.createElement("iframe");
-                    frame.id = "hidden-print-frame";
-                    frame.style.display = "none";
-                    document.body.appendChild(frame);
-                }}
-                frame.onload = () => {{
-                    frame.contentWindow.focus();
-                    frame.contentWindow.print();
-                }};
-                frame.src = url;
-            }}
-            </script>""",
-
-                height=48,
-            )
+            st.components.v1.html(build_print_button_html(pdf_bytes, "🖨️ Print Tickets Now", height=40), height=48)
             st.download_button("⬇️ Download PDF", data=pdf_bytes, file_name=fname, mime="application/pdf", use_container_width=True, key="dlg_dl")
 
         st.markdown("<div style='height: 68px;'></div>", unsafe_allow_html=True)
