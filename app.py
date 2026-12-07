@@ -47,11 +47,13 @@ def build_print_button_html(pdf_bytes: bytes, label: str = "🖨️ Print Ticket
     doc = pdfium.PdfDocument(pdf_bytes)
     imgs_html = []
     for idx in range(len(doc)):
-        bitmap = doc[idx].render(scale=2.2)
+        pil_img = doc[idx].render(scale=2.2).to_pil()
+        if pil_img.width > pil_img.height:
+            pil_img = pil_img.rotate(90, expand=True)
         buf = io.BytesIO()
-        bitmap.to_pil().save(buf, format="PNG")
+        pil_img.save(buf, format="PNG")
         b64_img = base64.b64encode(buf.getvalue()).decode("utf-8")
-        imgs_html.append(f'<img src="data:image/png;base64,{b64_img}" style="width:100%; display:block; page-break-after:always;"/>')
+        imgs_html.append(f'<img src="data:image/png;base64,{b64_img}" style="width:100%; height:100vh; object-fit:contain; display:block; page-break-after:always;"/>')
     all_imgs = "".join(imgs_html)
     return f"""
     <button onclick="printImgs()" style="width:100%; height:{height}px; background:#ff4b4b; color:white; border:none; border-radius:6px; font-weight:600; font-size:14px; cursor:pointer;">{label}</button>
@@ -70,7 +72,7 @@ def build_print_button_html(pdf_bytes: bytes, label: str = "🖨️ Print Ticket
         }}
         const d = frame.contentWindow.document;
         d.open();
-        d.write('<html><head><style>@page{{margin:0;size:auto;}}body{{margin:0;}}</style></head><body>' + document.getElementById("print-src").innerHTML + '</body></html>');
+        d.write('<html><head><style>@page{{size:A4 portrait; margin:0;}}body{{margin:0;}}</style></head><body>' + document.getElementById("print-src").innerHTML + '</body></html>');
         d.close();
         setTimeout(() => {{
             frame.contentWindow.focus();
@@ -79,7 +81,6 @@ def build_print_button_html(pdf_bytes: bytes, label: str = "🖨️ Print Ticket
     }}
     </script>
     """
-
 def embed_printable_pdf(pdf_bytes: bytes, filename: str = "Tickets.pdf", key_prefix: str = "prt", sample_bytes: bytes | None = None):
     c_prt, c_dl = st.columns(2)
     with c_prt:
