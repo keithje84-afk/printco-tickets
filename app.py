@@ -212,6 +212,11 @@ def show_force_password_change():
                 else:
                     st.error(msg)
 
+def clear_drilldown_selection():
+    st.session_state["ov_tbl_seed"] = st.session_state.get("ov_tbl_seed", 0) + 1
+
+@st.dialog("Paper Size Detailed Breakdown (Weight -> Finish)", width="large", on_dismiss=clear_drilldown_selection)
+def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
 
 @st.dialog("Paper Size Detailed Breakdown (Weight -> Finish)", width="large")
 def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
@@ -331,8 +336,9 @@ def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df:
             file_name=f"Paper_Usage_{picked_size}_{from_dt}_{to_dt}.xlsx",
             use_container_width=True,
         )
-    with b3:
+        with b3:
         if st.button("Close", type="primary", use_container_width=True):
+            clear_drilldown_selection()
             st.rerun()
 
 def show_wastage_reports():
@@ -497,7 +503,7 @@ def show_wastage_reports():
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
-        key="paper_usage_overview_tbl",
+        key=f"paper_usage_overview_tbl_{st.session_state.get('ov_tbl_seed', 0)}",
     )
 
     ov_pdf_rows = [
