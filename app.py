@@ -213,7 +213,7 @@ def show_force_password_change():
                     st.error(msg)
 
 
-@st.dialog("Paper Size Detailed Breakdown (Weight → Finish)", width="large")
+@st.dialog("Paper Size Detailed Breakdown (Weight -> Finish)", width="large")
 def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
     st.caption(f"Paper Size: **{picked_size}** | Period: **{period_text}**")
 
@@ -229,79 +229,94 @@ def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df:
         .sort_values(["paper_weight", "paper_finish"])
     )
 
-    hierarchical_rows = []
-    is_header_row = []
+    display_rows = []
+    row_styles = []  # "size_hdr", "weight_hdr", "detail", "subtotal"
+
+    # Top Paper Size Header (e.g. "A4") matching Access rptPaperUsageDetail
+    display_rows.append({
+        "Paper Type": picked_size,
+        "No. of Jobs": "",
+        "Qty": "",
+        "Paper Amt": "",
+        "Qty Issued": "",
+        "Overs": "",
+        "Wastage %": "",
+    })
+    row_styles.append("size_hdr")
 
     for weight, w_group in detail_grp.groupby("paper_weight", sort=True):
-        w_jobs = w_group["jobs"].sum()
-        w_qty = w_group["qty"].sum()
-        w_paper = w_group["paper_amt"].sum()
-        w_issued = w_group["qty_issued"].sum()
-        w_overs = w_group["overs"].sum()
-        w_wastage = (w_overs / w_paper * 100.0) if w_paper > 0 else 0.0
-
-        hierarchical_rows.append({
-            "Weight / Finish": f"▸ {weight}",
-            "No. of Jobs": w_jobs,
-            "Qty": w_qty,
-            "Paper Amt": w_paper,
-            "Qty Issued": w_issued,
-            "Overs": w_overs,
-            "Wastage %": w_wastage,
+        # Bold Paper Weight Group Header (e.g. "100gsm", "120gsm")
+        display_rows.append({
+            "Paper Type": f"   {weight}",
+            "No. of Jobs": "",
+            "Qty": "",
+            "Paper Amt": "",
+            "Qty Issued": "",
+            "Overs": "",
+            "Wastage %": "",
         })
-        is_header_row.append(True)
+        row_styles.append("weight_hdr")
 
+        # Indented Finish rows underneath that Paper Weight
         for _, f_row in w_group.iterrows():
             f_wastage = (f_row["overs"] / f_row["paper_amt"] * 100.0) if f_row["paper_amt"] > 0 else 0.0
-            hierarchical_rows.append({
-                "Weight / Finish": f"      ↳ {f_row['paper_finish']}",
-                "No. of Jobs": f_row["jobs"],
-                "Qty": f_row["qty"],
-                "Paper Amt": f_row["paper_amt"],
-                "Qty Issued": f_row["qty_issued"],
-                "Overs": f_row["overs"],
-                "Wastage %": f_wastage,
+            display_rows.append({
+                "Paper Type": f"        {f_row['paper_finish']}",
+                "No. of Jobs": f"{f_row['jobs']:,.0f}",
+                "Qty": f"{f_row['qty']:,.0f}",
+                "Paper Amt": f"{f_row['paper_amt']:,.0f}",
+                "Qty Issued": f"{f_row['qty_issued']:,.0f}",
+                "Overs": f"{f_row['overs']:,.0f}",
+                "Wastage %": f"{f_wastage:.2f}%",
             })
-            is_header_row.append(False)
+            row_styles.append("detail")
 
-    hier_df = pd.DataFrame(hierarchical_rows)
+    # Subtotal row for this Paper Size (matching "Subtotal A4" in Access)
+    sub_jobs = detail_grp["jobs"].sum()
+    sub_qty = detail_grp["qty"].sum()
+    sub_paper = detail_grp["paper_amt"].sum()
+    sub_issued = detail_grp["qty_issued"].sum()
+    sub_overs = detail_grp["overs"].sum()
+    sub_wastage = (sub_overs / sub_paper * 100.0) if sub_paper > 0 else 0.0
 
-    def highlight_weight_headers(row):
-        if is_header_row[row.name]:
-            return ["background-color: #eef2f6; font-weight: bold; color: #1f2937;"] * len(row)
+    display_rows.append({
+        "Paper Type": f"Subtotal {picked_size}",
+        "No. of Jobs": f"{sub_jobs:,.0f}",
+        "Qty": f"{sub_qty:,.0f}",
+        "Paper Amt": f"{sub_paper:,.0f}",
+        "Qty Issued": f"{sub_issued:,.0f}",
+        "Overs": f"{sub_overs:,.0f}",
+        "Wastage %": f"{sub_wastage:.2f}%",
+    })
+    row_styles.append("subtotal")
+
+    hier_df = pd.DataFrame(display_rows)
+
+    def style_detail_rows(row):
+        kind = row_styles[row.name]
+        if kind == "size_hdr":
+            return ["background-color: #dce6f1; font-weight: bold; color: #111827;"] * len(row)
+        if kind == "weight_hdr":
+            return ["background-color: #f1f5f9; font-weight: bold; color: #1f2937;"] * len(row)
+        if kind == "subtotal":
+            return ["background-color: #e5e7eb; font-weight: bold; border-top: 2px solid #9ca3af; color: #111827;"] * len(row)
         return [""] * len(row)
 
     st.dataframe(
-        hier_df.style.apply(highlight_weight_headers, axis=1).format({
-            "No. of Jobs": "{:,.0f}",
-            "Qty": "{:,.0f}",
-            "Paper Amt": "{:,.0f}",
-            "Qty Issued": "{:,.0f}",
-            "Overs": "{:,.0f}",
-            "Wastage %": "{:.2f}%",
-        }),
+        hier_df.style.apply(style_detail_rows, axis=1),
         use_container_width=True,
         hide_index=True,
+        height=460,
     )
 
-    pdf_rows = [
-        [
-            r["Weight / Finish"].replace("▸ ", "").replace("      ↳ ", "    "),
-            f"{r['No. of Jobs']:,.0f}",
-            f"{r['Qty']:,.0f}",
-            f"{r['Paper Amt']:,.0f}",
-            f"{r['Qty Issued']:,.0f}",
-            f"{r['Overs']:,.0f}",
-            f"{r['Wastage %']:.2f}%",
-        ]
-        for r in hierarchical_rows
-    ]
+    pdf_rows = [list(r.values()) for r in display_rows]
+    bold_flags = [k != "detail" for k in row_styles]
     det_pdf = generate_wastage_report_pdf(
-    f"Paper Usage Detail - {picked_size}",
+        f"Paper Usage Detail - {picked_size}",
         period_text,
         list(hier_df.columns),
         pdf_rows,
-        is_header_row,
+        bold_flags,
     )
 
     b1, b2, b3 = st.columns(3)
@@ -319,7 +334,6 @@ def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df:
     with b3:
         if st.button("Close", type="primary", use_container_width=True):
             st.rerun()
-
 
 def show_wastage_reports():
     st.header("📊 Paper Usage & Wastage Reports")
