@@ -215,9 +215,6 @@ def show_force_password_change():
 def clear_drilldown_selection():
     st.session_state["ov_tbl_seed"] = st.session_state.get("ov_tbl_seed", 0) + 1
 
-@st.dialog("Paper Size Detailed Breakdown (Weight -> Finish)", width="large", on_dismiss=clear_drilldown_selection)
-def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
-
 @st.dialog("Paper Size Detailed Breakdown (Weight -> Finish)", width="large")
 def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
     st.caption(f"Paper Size: **{picked_size}** | Period: **{period_text}**")
@@ -336,7 +333,7 @@ def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df:
             file_name=f"Paper_Usage_{picked_size}_{from_dt}_{to_dt}.xlsx",
             use_container_width=True,
         )
-        with b3:
+    with b3:
         if st.button("Close", type="primary", use_container_width=True):
             clear_drilldown_selection()
             st.rerun()
