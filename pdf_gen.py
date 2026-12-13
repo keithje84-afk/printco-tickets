@@ -1,6 +1,7 @@
 import os
 from fpdf import FPDF
 
+
 def place_logo(pdf: FPDF, center_x: float, y: float, width: float = 78):
     if os.path.exists("logo.png"):
         pdf.image("logo.png", x=center_x - (width / 2), y=y, w=width)
@@ -10,9 +11,11 @@ def place_logo(pdf: FPDF, center_x: float, y: float, width: float = 78):
         pdf.set_xy(center_x - 45, y + 6)
         pdf.cell(90, 10, "theprintco BRISTOL", align="C")
 
+
 def fmt_job_no(val) -> str:
     f = float(val)
     return str(int(f)) if f.is_integer() else str(val)
+
 
 def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, is_reprint: bool = False) -> bytes:
     pdf = FPDF()
@@ -85,10 +88,11 @@ def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, i
 
         qty_iss = fmt_job_no(job.get("qty_issued", 0))
         cols = [
-            ("PAPER", str(job.get("paper") or ""), 28, 75),
-            ("SIZE", str(job.get("size") or ""), 108, 40),
-            ("QTY", str(job.get("qty") or ""), 155, 45),
-            ("QTY ISSUED", qty_iss, 208, 55),
+            ("PAPER", str(job.get("paper") or ""), 22, 46),
+            ("SIZE", str(job.get("size") or ""), 71, 42),
+            ("FINISH", str(job.get("finish") or ""), 116, 62),
+            ("QTY", str(job.get("qty") or ""), 181, 45),
+            ("QTY ISSUED", qty_iss, 229, 48),
         ]
         for header, val, x_pos, width in cols:
             pdf.set_font("Helvetica", "B", 11)

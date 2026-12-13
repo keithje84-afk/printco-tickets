@@ -20,8 +20,6 @@ def run_query(sql, params=None, fetch=False):
     finally:
         conn.close()
 
-        conn.close()
-
 
 def is_password_valid(pw: str) -> bool:
     if len(pw) < 8:
