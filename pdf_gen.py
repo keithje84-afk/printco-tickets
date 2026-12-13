@@ -22,7 +22,7 @@ def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, i
     pdf.set_auto_page_break(auto=False)
     job_str = fmt_job_no(job["job_no"])
 
-    # 1. PRODUCTION SHEET(S) - A4 Portrait (Shifted down +25.4mm / 1 inch)
+    # 1. PRODUCTION SHEET(S) - A4 Portrait
     for _ in range(max(1, int(prd_copies))):
         pdf.add_page(orientation="P", format="A4")
         place_logo(pdf, center_x=105, y=102, width=82)
@@ -47,7 +47,6 @@ def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, i
             pdf.set_font("Helvetica", "", 12)
             pdf.cell(125, 10, "-" * 54)
 
-        # 60pt Main JOB No
         pdf.set_font("Helvetica", "B", 13)
         pdf.set_xy(20, 240)
         pdf.cell(42, 18, "JOB No")
@@ -61,11 +60,10 @@ def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, i
         pdf.set_font("Helvetica", "", 12)
         pdf.cell(125, 10, "-" * 54)
 
-    # 2. PAPER TICKET(S) - A4 Landscape (Shifted down +25.4mm / 1 inch)
+    # 2. PAPER TICKET(S) - A4 Landscape
     for _ in range(max(1, int(pap_copies))):
         pdf.add_page(orientation="L", format="A4")
 
-        # 11pt Job No rotated 90 degrees COUNTERCLOCKWISE in top-right corner
         pdf.set_font("Helvetica", "B", 11)
         pdf.set_text_color(0, 0, 0)
         with pdf.rotation(angle=90, x=282, y=38):
@@ -102,12 +100,56 @@ def generate_combined_tickets_pdf(job: dict, prd_copies: int, pap_copies: int, i
             pdf.set_xy(x_pos, 153)
             pdf.cell(width, 8, val)
 
-        # 60pt Main JOB No at bottom
         pdf.set_font("Helvetica", "B", 13)
         pdf.set_xy(65, 178)
         pdf.cell(32, 18, "JOB No")
         pdf.set_font("Helvetica", "B", 60)
         pdf.set_xy(98, 174)
         pdf.cell(160, 22, job_str)
+
+    return bytes(pdf.output())
+
+
+def generate_wastage_report_pdf(title: str, period_text: str, headers: list[str], rows: list[list[str]], bold_flags: list[bool] | None = None) -> bytes:
+    pdf = FPDF(orientation="L", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    pdf.set_fill_color(35, 110, 45)
+    pdf.rect(10, 10, 277, 16, style="F")
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.set_text_color(255, 240, 0)
+    pdf.set_xy(14, 12)
+    pdf.cell(200, 7, title)
+
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_xy(14, 19)
+    pdf.cell(200, 5, f"Period: {period_text}")
+
+    col_w = [72] + [int(205 / max(1, len(headers) - 1))] * (len(headers) - 1)
+
+    pdf.set_xy(10, 30)
+    pdf.set_fill_color(230, 235, 240)
+    pdf.set_text_color(40, 40, 40)
+    pdf.set_font("Helvetica", "B", 10)
+    for idx, h in enumerate(headers):
+        align = "L" if idx == 0 else "R"
+        pdf.cell(col_w[idx], 8, str(h), border="B", align=align, fill=True)
+    pdf.ln()
+
+    for r_idx, row in enumerate(rows):
+        is_bold = bold_flags[r_idx] if bold_flags and r_idx < len(bold_flags) else False
+        if is_bold:
+            pdf.set_fill_color(238, 242, 246)
+            pdf.set_font("Helvetica", "B", 10)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+            pdf.set_font("Helvetica", "", 10)
+        pdf.set_x(10)
+        for c_idx, val in enumerate(row):
+            align = "L" if c_idx == 0 else "R"
+            pdf.cell(col_w[c_idx], 7, str(val), border="B", align=align, fill=is_bold)
+        pdf.ln()
 
     return bytes(pdf.output())

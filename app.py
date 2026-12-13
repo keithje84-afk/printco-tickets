@@ -8,7 +8,7 @@ import pypdfium2 as pdfium
 import streamlit as st
 from cutting_calc import show_cutting_calculator
 from db_auth import is_password_valid, run_query, update_user_password
-from pdf_gen import generate_combined_tickets_pdf
+from pdf_gen import generate_combined_tickets_pdf, generate_wastage_report_pdf
 
 st.set_page_config(page_title="The Printco - Job Ticket System", page_icon="🖨️", layout="wide")
 
@@ -36,7 +36,6 @@ for key, default in [
 
 
 def parse_and_format_weight(raw: str) -> tuple[bool, str]:
-    """Validate 2- or 3-digit number with optional up to 2 decimal places, returning 'XXXgsm'."""
     val = (raw or "").strip()
     if val.lower().endswith("gsm"):
         val = val[:-3].strip()
@@ -45,6 +44,18 @@ def parse_and_format_weight(raw: str) -> tuple[bool, str]:
     if float(val) <= 0:
         return False, "Paper Weight must be greater than 0."
     return True, f"{val}gsm"
+
+
+@st.cache_data(ttl=60)
+def get_cached_finishes() -> list[str]:
+    rows = run_query("SELECT finish FROM paper_finishes ORDER BY finish", fetch=True) or []
+    return [r["finish"] for r in rows]
+
+
+@st.cache_data(ttl=60)
+def get_cached_size_lookup() -> dict[str, str]:
+    rows = run_query("SELECT paper FROM paper_sizes", fetch=True) or []
+    return {r["paper"].strip().lower(): r["paper"].strip() for r in rows if r.get("paper")}
 
 
 def render_pdf_images(pdf_bytes: bytes, view_only: bool = False, img_width: int = 380):
@@ -161,8 +172,6 @@ def show_completion_dialog(job_rec: dict, pdf_bytes: bytes | None, sample_bytes:
             reset_for_new_job()
             st.session_state.page = "Main Menu"
             st.rerun()
-
-
 def show_login():
     st.title("🖨️ The Printco (Bristol) — Job Ticket System")
     if st.session_state.login_attempts >= 3:
@@ -201,10 +210,119 @@ def show_force_password_change():
                     st.rerun()
                 else:
                     st.error(msg)
+
+
+@st.dialog("Paper Size Detailed Breakdown (Weight → Finish)", width="large")
+def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df: pd.DataFrame, from_dt: date, to_dt: date):
+    st.caption(f"Paper Size: **{picked_size}** | Period: **{period_text}**")
+
+    detail_grp = (
+        sub_df.groupby(["paper_weight", "paper_finish"], as_index=False)
+        .agg(
+            jobs=("paper_finish", "count"),
+            qty=("clean_qty", "sum"),
+            paper_amt=("paper_amt", "sum"),
+            qty_issued=("qty_issued", "sum"),
+            overs=("overs", "sum"),
+        )
+        .sort_values(["paper_weight", "paper_finish"])
+    )
+
+    hierarchical_rows = []
+    is_header_row = []
+
+    for weight, w_group in detail_grp.groupby("paper_weight", sort=True):
+        w_jobs = w_group["jobs"].sum()
+        w_qty = w_group["qty"].sum()
+        w_paper = w_group["paper_amt"].sum()
+        w_issued = w_group["qty_issued"].sum()
+        w_overs = w_group["overs"].sum()
+        w_wastage = (w_overs / w_paper * 100.0) if w_paper > 0 else 0.0
+
+        hierarchical_rows.append({
+            "Weight / Finish": f"▸ {weight}",
+            "No. of Jobs": w_jobs,
+            "Qty": w_qty,
+            "Paper Amt": w_paper,
+            "Qty Issued": w_issued,
+            "Overs": w_overs,
+            "Wastage %": w_wastage,
+        })
+        is_header_row.append(True)
+
+        for _, f_row in w_group.iterrows():
+            f_wastage = (f_row["overs"] / f_row["paper_amt"] * 100.0) if f_row["paper_amt"] > 0 else 0.0
+            hierarchical_rows.append({
+                "Weight / Finish": f"      ↳ {f_row['paper_finish']}",
+                "No. of Jobs": f_row["jobs"],
+                "Qty": f_row["qty"],
+                "Paper Amt": f_row["paper_amt"],
+                "Qty Issued": f_row["qty_issued"],
+                "Overs": f_row["overs"],
+                "Wastage %": f_wastage,
+            })
+            is_header_row.append(False)
+
+    hier_df = pd.DataFrame(hierarchical_rows)
+
+    def highlight_weight_headers(row):
+        if is_header_row[row.name]:
+            return ["background-color: #eef2f6; font-weight: bold; color: #1f2937;"] * len(row)
+        return [""] * len(row)
+
+    st.dataframe(
+        hier_df.style.apply(highlight_weight_headers, axis=1).format({
+            "No. of Jobs": "{:,.0f}",
+            "Qty": "{:,.0f}",
+            "Paper Amt": "{:,.0f}",
+            "Qty Issued": "{:,.0f}",
+            "Overs": "{:,.0f}",
+            "Wastage %": "{:.2f}%",
+        }),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    pdf_rows = [
+        [
+            r["Weight / Finish"].replace("▸ ", "").replace("      ↳ ", "    "),
+            f"{r['No. of Jobs']:,.0f}",
+            f"{r['Qty']:,.0f}",
+            f"{r['Paper Amt']:,.0f}",
+            f"{r['Qty Issued']:,.0f}",
+            f"{r['Overs']:,.0f}",
+            f"{r['Wastage %']:.2f}%",
+        ]
+        for r in hierarchical_rows
+    ]
+    det_pdf = generate_wastage_report_pdf(
+        f"Paper Usage Detail — {picked_size}",
+        period_text,
+        list(hier_df.columns),
+        pdf_rows,
+        is_header_row,
+    )
+
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        st.components.v1.html(build_print_button_html(det_pdf, "🖨️ Print Detail", height=38), height=46)
+    with b2:
+        det_buf = io.BytesIO()
+        hier_df.to_excel(det_buf, index=False)
+        st.download_button(
+            "📥 Export Excel",
+            data=det_buf.getvalue(),
+            file_name=f"Paper_Usage_{picked_size}_{from_dt}_{to_dt}.xlsx",
+            use_container_width=True,
+        )
+    with b3:
+        if st.button("Close", type="primary", use_container_width=True):
+            st.rerun()
+
+
 def show_wastage_reports():
     st.header("📊 Paper Usage & Wastage Reports")
 
-    # 1. Period Selection (matching frmReportSelection)
     period_type = st.radio(
         "Select Report Period Type",
         ["Quick Preset (MTD, QTD, YTD)", "Specific Month", "Specific Quarter", "Specific Year", "Custom Date Range"],
@@ -213,7 +331,6 @@ def show_wastage_reports():
 
     today = date.today()
     split_by_month = False
-
     c_sel, c_from, c_to = st.columns([2, 1, 1])
 
     if period_type == "Quick Preset (MTD, QTD, YTD)":
@@ -276,7 +393,7 @@ def show_wastage_reports():
         c_to.date_input("To Date", value=to_dt, disabled=True)
         split_by_month = st.checkbox("Split summary by Month", value=True)
 
-    else:  # Custom Date Range
+    else:
         c_sel.info("Enter your custom From and To dates:")
         from_dt = c_from.date_input("From Date", value=date(today.year, today.month, 1))
         to_dt = c_to.date_input("To Date", value=today)
@@ -285,18 +402,14 @@ def show_wastage_reports():
             return
         split_by_month = st.checkbox("Split summary by Month", value=False)
 
-    # 2. Fetch Data from Neon
     rows = run_query(
-        """SELECT j.created_at,
-                  COALESCE(NULLIF(TRIM(e.paper), ''), 'Unspecified') AS paper_weight,
-                  COALESCE(NULLIF(TRIM(e.finish), ''), 'Unspecified') AS paper_finish,
-                  COALESCE(NULLIF(TRIM(e.size), ''), 'Unspecified') AS paper_size,
-                  e.qty,
-                  COALESCE(e.paper_amt, 0) AS paper_amt,
-                  COALESCE(e.qty_issued, 0) AS qty_issued
-           FROM jobs j
-           JOIN job_elements e ON j.job_no = e.job_no
-           WHERE DATE(j.created_at) >= %s AND DATE(j.created_at) <= %s""",
+        "SELECT j.created_at, "
+        "COALESCE(NULLIF(TRIM(e.paper), ''), 'Unspecified') AS paper_weight, "
+        "COALESCE(NULLIF(TRIM(e.finish), ''), 'Unspecified') AS paper_finish, "
+        "COALESCE(NULLIF(TRIM(e.size), ''), 'Unspecified') AS paper_size, "
+        "e.qty, COALESCE(e.paper_amt, 0) AS paper_amt, COALESCE(e.qty_issued, 0) AS qty_issued "
+        "FROM jobs j JOIN job_elements e ON j.job_no = e.job_no "
+        "WHERE DATE(j.created_at) >= %s AND DATE(j.created_at) <= %s",
         (from_dt, to_dt),
         fetch=True,
     )
@@ -312,7 +425,6 @@ def show_wastage_reports():
     df["overs"] = df["qty_issued"] - df["paper_amt"]
     df["report_month"] = pd.to_datetime(df["created_at"]).dt.to_period("M").dt.to_timestamp()
 
-    # Grand Total KPI Cards
     tot_jobs = len(df)
     tot_qty = df["clean_qty"].sum()
     tot_paper = df["paper_amt"].sum()
@@ -320,8 +432,9 @@ def show_wastage_reports():
     tot_overs = df["overs"].sum()
     tot_wastage = (tot_overs / tot_paper * 100.0) if tot_paper > 0 else 0.0
 
+    period_text = f"{from_dt.strftime('%d %b %Y')} to {to_dt.strftime('%d %b %Y')}"
     st.divider()
-    st.caption(f"Showing **{from_dt.strftime('%d %b %Y')}** to **{to_dt.strftime('%d %b %Y')}**")
+    st.caption(f"Showing **{period_text}**")
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Total Jobs", f"{tot_jobs:,}")
     k2.metric("Total Qty", f"{tot_qty:,.0f}")
@@ -330,8 +443,7 @@ def show_wastage_reports():
     k5.metric("Total Overs", f"{tot_overs:,.0f}")
     k6.metric("Overall Wastage", f"{tot_wastage:.2f}%")
 
-    # 3. Overview Table: Grouped by Paper Size (and Month if enabled)
-    st.subheader("1. Paper Size Summary (Click a Row to Drill Down)")
+    st.subheader("1. Paper Size Summary (Click Any Row to Open Detailed Breakdown)")
     grp_cols = ["report_month", "paper_size"] if split_by_month else ["paper_size"]
     summary = (
         df.groupby(grp_cols, as_index=False)
@@ -358,16 +470,14 @@ def show_wastage_reports():
     ]
 
     event = st.dataframe(
-        disp_summary.style.format(
-            {
-                "No. of Jobs": "{:,.0f}",
-                "Qty": "{:,.0f}",
-                "Paper Amt": "{:,.0f}",
-                "Qty Issued": "{:,.0f}",
-                "Overs": "{:,.0f}",
-                "Wastage %": "{:.2f}%",
-            }
-        ),
+        disp_summary.style.format({
+            "No. of Jobs": "{:,.0f}",
+            "Qty": "{:,.0f}",
+            "Paper Amt": "{:,.0f}",
+            "Qty Issued": "{:,.0f}",
+            "Overs": "{:,.0f}",
+            "Wastage %": "{:.2f}%",
+        }),
         use_container_width=True,
         hide_index=True,
         on_select="rerun",
@@ -375,120 +485,211 @@ def show_wastage_reports():
         key="paper_usage_overview_tbl",
     )
 
-    # Determine selected Paper Size from clicked row (or fallback dropdown)
-    available_sizes = sorted(df["paper_size"].unique().tolist())
-    selected_size = None
+    ov_pdf_rows = [
+        ([r["Month"]] if split_by_month else []) + [
+            str(r["Paper Size"]),
+            f"{r['No. of Jobs']:,.0f}",
+            f"{r['Qty']:,.0f}",
+            f"{r['Paper Amt']:,.0f}",
+            f"{r['Qty Issued']:,.0f}",
+            f"{r['Overs']:,.0f}",
+            f"{r['Wastage %']:.2f}%",
+        ]
+        for _, r in disp_summary.iterrows()
+    ]
+    ov_pdf = generate_wastage_report_pdf("Paper Usage Summary", period_text, list(disp_summary.columns), ov_pdf_rows)
+
+    b_ov1, b_ov2 = st.columns(2)
+    with b_ov1:
+        st.components.v1.html(build_print_button_html(ov_pdf, "🖨️ Print Summary Report", height=38), height=46)
+    with b_ov2:
+        ov_buf = io.BytesIO()
+        disp_summary.to_excel(ov_buf, index=False)
+        st.download_button(
+            "📥 Export Summary Excel",
+            data=ov_buf.getvalue(),
+            file_name=f"Paper_Usage_Overview_{from_dt}_{to_dt}.xlsx",
+            use_container_width=True,
+        )
+
     sel_rows = event.selection.rows if event and hasattr(event, "selection") else []
     if sel_rows:
-        selected_size = disp_summary.iloc[sel_rows[0]]["Paper Size"]
-
-    d_col1, d_col2 = st.columns([2, 1])
-    default_idx = (available_sizes.index(selected_size) + 1) if selected_size in available_sizes else 0
-    picked_size = d_col1.selectbox(
-        "🔍 Drill Down into Paper Size (Weight → Finish Breakdown)",
-        ["-- Select a Paper Size (or click a row above) --"] + available_sizes,
-        index=default_idx,
-    )
-
-    ov_buf = io.BytesIO()
-    disp_summary.to_excel(ov_buf, index=False)
-    d_col2.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-    d_col2.download_button(
-        "📥 Export Overview Excel",
-        data=ov_buf.getvalue(),
-        file_name=f"Paper_Usage_Overview_{from_dt}_{to_dt}.xlsx",
-        use_container_width=True,
-    )
-
-    # 4. Drill-Down Section: Selected Paper Size -> Weight (80gsm, 120gsm) -> Finish (Silk, Plain, Gloss Card)
-    if picked_size and not picked_size.startswith("--"):
-        st.divider()
-        st.subheader(f"2. Detailed Breakdown for {picked_size} (Weight → Finish)")
-        sub_df = df[df["paper_size"] == picked_size].copy()
-
-        detail_grp = (
-            sub_df.groupby(["paper_weight", "paper_finish"], as_index=False)
-            .agg(
-                jobs=("paper_finish", "count"),
-                qty=("clean_qty", "sum"),
-                paper_amt=("paper_amt", "sum"),
-                qty_issued=("qty_issued", "sum"),
-                overs=("overs", "sum"),
-            )
-            .sort_values(["paper_weight", "paper_finish"])
+        clicked_size = disp_summary.iloc[sel_rows[0]]["Paper Size"]
+        show_paper_size_drilldown_dialog(
+            clicked_size,
+            period_text,
+            df[df["paper_size"] == clicked_size].copy(),
+            from_dt,
+            to_dt,
         )
 
-        # Build indented hierarchical rows with shaded Weight header bands matching Access rptPaperUsageDetail
-        hierarchical_rows = []
-        is_header_row = []
+@st.fragment
+def show_input_new_job():
+    st.subheader("Input Job Details")
+    s = st.session_state.form_seed
 
-        for weight, w_group in detail_grp.groupby("paper_weight", sort=True):
-            w_jobs = w_group["jobs"].sum()
-            w_qty = w_group["qty"].sum()
-            w_paper = w_group["paper_amt"].sum()
-            w_issued = w_group["qty_issued"].sum()
-            w_overs = w_group["overs"].sum()
-            w_wastage = (w_overs / w_paper * 100.0) if w_paper > 0 else 0.0
+    if st.session_state.just_saved and st.session_state.last_saved_rec:
+        rec = st.session_state.last_saved_rec
+        st.info(f"✅ Job **{int(rec['job_no'])}** (Element {rec['element_no']}) is saved. Choose an action below:")
+        ac1, ac2, ac3 = st.columns(3)
+        if ac1.button("➕ Add Element", type="primary", use_container_width=True):
+            reset_for_next_element(rec)
+            st.rerun(scope="app")
+        if ac2.button("🆕 New Job", use_container_width=True):
+            reset_for_new_job()
+            st.rerun(scope="app")
+        if ac3.button("🏠 Main Menu", use_container_width=True):
+            reset_for_new_job()
+            st.session_state.page = "Main Menu"
+            st.rerun(scope="app")
 
-            # Shaded Weight summary header row
-            hierarchical_rows.append(
-                {
-                    "Weight / Finish": f"▸ {weight}",
-                    "No. of Jobs": w_jobs,
-                    "Qty": w_qty,
-                    "Paper Amt": w_paper,
-                    "Qty Issued": w_issued,
-                    "Overs": w_overs,
-                    "Wastage %": w_wastage,
-                }
+    finish_list = get_cached_finishes()
+    size_lookup = get_cached_size_lookup()
+
+    def normalize_size_input():
+        k = f"sz_{s}"
+        raw = (st.session_state.get(k) or "").strip()
+        if raw:
+            st.session_state[k] = size_lookup.get(raw.lower(), raw.upper())
+
+    col1, col2 = st.columns(2)
+    with col1:
+        jn_col, _ = st.columns(2)
+        job_no = jn_col.number_input("Job Number", min_value=1, step=1, value=st.session_state.prefill_job, placeholder="Job No...", key=f"jn_{s}")
+        default_title = st.session_state.prefill_title
+        next_el = st.session_state.prefill_el_no
+
+        if job_no and not st.session_state.just_saved:
+            existing = run_query(
+                "SELECT j.title, e.* FROM jobs j JOIN job_elements e ON j.job_no = e.job_no "
+                "WHERE j.job_no = %s ORDER BY e.element_no",
+                (job_no,), fetch=True,
             )
-            is_header_row.append(True)
+            if existing:
+                st.caption(f"Existing Job ({existing[0]['title']}) — adding Element #{len(existing) + 1}")
+                default_title = existing[0]["title"]
+                next_el = len(existing) + 1
 
-            # Indented Finish rows underneath
-            for _, f_row in w_group.iterrows():
-                f_wastage = (f_row["overs"] / f_row["paper_amt"] * 100.0) if f_row["paper_amt"] > 0 else 0.0
-                hierarchical_rows.append(
-                    {
-                        "Weight / Finish": f"      ↳ {f_row['paper_finish']}",
-                        "No. of Jobs": f_row["jobs"],
-                        "Qty": f_row["qty"],
-                        "Paper Amt": f_row["paper_amt"],
-                        "Qty Issued": f_row["qty_issued"],
-                        "Overs": f_row["overs"],
-                        "Wastage %": f_wastage,
-                    }
+        title = st.text_input("Title", value=default_title, key=f"ti_{s}_{job_no}")
+        c_el1, c_el2 = st.columns([1, 2])
+        element_no = c_el1.number_input("Element No", min_value=1, value=next_el, step=1, key=f"en_{s}_{next_el}")
+        element_name = c_el2.text_input("Element Name (e.g. Cover, Text)", key=f"enm_{s}")
+
+        pw_col, fn_col = st.columns(2)
+        paper_raw = pw_col.text_input("Paper Weight (Number Only, e.g. 130)", placeholder="e.g. 80, 130, 115.5", key=f"pa_{s}")
+        if paper_raw.strip():
+            ok_w, w_msg = parse_and_format_weight(paper_raw)
+            if ok_w:
+                pw_col.caption(f"Saves as: **{w_msg}**")
+            else:
+                pw_col.warning(w_msg)
+
+        finish_options = ["Please Select..."] + finish_list + ["➕ Add New Finish..."]
+        sel_finish = fn_col.selectbox("Select Paper Finish", finish_options, key=f"fn_{s}")
+        final_finish = ""
+        if sel_finish == "➕ Add New Finish...":
+            new_fin = fn_col.text_input("Enter New Finish Name", key=f"new_fn_{s}").strip()
+            if new_fin:
+                if fn_col.button("Save Finish to List", key=f"save_fn_{s}"):
+                    run_query("INSERT INTO paper_finishes (finish) VALUES (%s) ON CONFLICT (finish) DO NOTHING", (new_fin,))
+                    get_cached_finishes.clear()
+                    st.success(f"Added '{new_fin}' to finishes list!")
+                    st.rerun()
+                final_finish = new_fin
+        elif sel_finish != "Please Select...":
+            final_finish = sel_finish
+
+        sz_col, _ = st.columns(2)
+        size_raw = sz_col.text_input("Size (e.g. A4, SRA2)", key=f"sz_{s}", on_change=normalize_size_input)
+        size_clean = size_raw.strip()
+        confirm_custom_size = True
+        if size_clean:
+            matched_size = size_lookup.get(size_clean.lower())
+            if matched_size:
+                size_clean = matched_size
+            else:
+                sz_col.warning(f"'{size_clean}' is not in Standard Paper Sizes.")
+                confirm_custom_size = sz_col.checkbox(
+                    f"Confirm '{size_clean}' is a Custom Size",
+                    value=False,
+                    key=f"cust_sz_{s}_{size_clean}",
                 )
-                is_header_row.append(False)
 
-        hier_df = pd.DataFrame(hierarchical_rows)
+        q_col, sc_col = st.columns(2)
+        qty = q_col.number_input("Quantity (QTY)", min_value=0, step=100, value=0, key=f"qt_{s}")
+        sections = sc_col.number_input("Sections", min_value=0, step=1, value=1, key=f"sc_{s}")
 
-        def highlight_weight_headers(row):
-            if is_header_row[row.name]:
-                return ["background-color: #eef2f6; font-weight: bold; color: #1f2937;"] * len(row)
-            return [""] * len(row)
+    with col2:
+        auto_paper_amt = sections * qty
+        auto_qty_issued = auto_paper_amt + (300 * sections) if qty > 0 else 0
+        m1, m2 = st.columns(2)
+        m1.metric("Auto Paper Amount", f"{auto_paper_amt:,}")
+        m2.metric("Auto Qty Issued (+300/sec)", f"{auto_qty_issued:,}")
 
-        st.dataframe(
-            hier_df.style.apply(highlight_weight_headers, axis=1).format(
-                {
-                    "No. of Jobs": "{:,.0f}",
-                    "Qty": "{:,.0f}",
-                    "Paper Amt": "{:,.0f}",
-                    "Qty Issued": "{:,.0f}",
-                    "Overs": "{:,.0f}",
-                    "Wastage %": "{:.2f}%",
-                }
-            ),
-            use_container_width=True,
-            hide_index=True,
-        )
+        man_calc = st.number_input("Manual Qty Issued Override (0 = Auto)", min_value=0, step=100, value=0, key=f"mc_{s}")
+        final_qty_issued = man_calc if man_calc > 0 else auto_qty_issued
 
-        det_buf = io.BytesIO()
-        hier_df.to_excel(det_buf, index=False)
-        st.download_button(
-            f"📥 Export {picked_size} Breakdown Excel",
-            data=det_buf.getvalue(),
-            file_name=f"Paper_Usage_{picked_size}_{from_dt}_{to_dt}.xlsx",
-        )
+        st.markdown("<div style='height: 92px;'></div>", unsafe_allow_html=True)
+
+        cp1, cp2 = st.columns(2)
+        prd_copies = cp1.number_input("Production Sheet Copies", min_value=1, max_value=20, value=1, key=f"pc_{s}")
+        pap_copies = cp2.number_input("Paper Ticket Copies", min_value=1, max_value=20, value=1, key=f"tc_{s}")
+
+        b1, b2 = st.columns(2)
+        save_print = b1.button("💾 Save & Generate PDF", type="primary", use_container_width=True, disabled=st.session_state.just_saved)
+        save_only = b2.button("💾 Save Without Printing", use_container_width=True, disabled=st.session_state.just_saved)
+
+    if (save_print or save_only) and not st.session_state.just_saved:
+        ok_weight, formatted_paper = parse_and_format_weight(paper_raw)
+        if not job_no or not title.strip():
+            st.error("Please enter both a Job Number and a Title.")
+        elif not ok_weight:
+            st.error(formatted_paper)
+        elif not final_finish:
+            st.error("Please select or enter a Paper Finish.")
+        elif not size_clean:
+            st.error("Please enter a Paper Size.")
+        elif not confirm_custom_size:
+            st.error(f"Please tick the confirmation box to proceed with custom size '{size_clean}'.")
+        else:
+            if sel_finish == "➕ Add New Finish..." and final_finish:
+                run_query("INSERT INTO paper_finishes (finish) VALUES (%s) ON CONFLICT (finish) DO NOTHING", (final_finish,))
+                get_cached_finishes.clear()
+
+            run_query(
+                "INSERT INTO jobs (job_no, title, created_by) VALUES (%s, %s, %s) ON CONFLICT (job_no) DO UPDATE SET title = EXCLUDED.title",
+                (job_no, title.strip(), user["username"]),
+            )
+            el_res = run_query(
+                "INSERT INTO job_elements (job_no, element_no, element_name, paper, finish, size, qty, sections, paper_amt, qty_issued) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING element_id",
+                (job_no, element_no, element_name.strip(), formatted_paper, final_finish, size_clean, str(qty), sections, auto_paper_amt, final_qty_issued),
+                fetch=True,
+            )
+            el_id = el_res[0]["element_id"]
+            rec = {
+                "job_no": job_no, "title": title.strip(), "element_no": element_no,
+                "element_name": element_name.strip(), "paper": formatted_paper, "finish": final_finish,
+                "size": size_clean, "qty": str(qty), "qty_issued": final_qty_issued,
+            }
+            st.session_state.just_saved = True
+            st.session_state.last_saved_rec = rec
+
+            if save_print:
+                run_query(
+                    "INSERT INTO print_log (element_id, action_type, reason, prd_copies, pap_copies, actioned_by) VALUES (%s, 'Initial Print', 'Original Job', %s, %s, %s)",
+                    (el_id, prd_copies, pap_copies, user["username"]),
+                )
+                pdf_bytes = generate_combined_tickets_pdf(rec, prd_copies, pap_copies, is_reprint=False)
+                sample_pdf = generate_combined_tickets_pdf(rec, 1, 1, is_reprint=False)
+                st.session_state.last_pdf_bytes = pdf_bytes
+                show_completion_dialog(rec, pdf_bytes, sample_pdf)
+            else:
+                run_query(
+                    "INSERT INTO print_log (element_id, action_type, reason, prd_copies, pap_copies, actioned_by) VALUES (%s, 'Saved (No Print)', 'Saved Only', 0, 0, %s)",
+                    (el_id, user["username"]),
+                )
+                show_completion_dialog(rec, None)
 if not st.session_state.user:
     show_login()
     st.stop()
@@ -555,199 +756,8 @@ if page == "Main Menu":
                 st.rerun()
 
 elif page == "Input New Job":
-    st.subheader("Input Job Details")
-    s = st.session_state.form_seed
+    show_input_new_job()
 
-    if st.session_state.just_saved and st.session_state.last_saved_rec:
-        rec = st.session_state.last_saved_rec
-        st.info(f"✅ Job **{int(rec['job_no'])}** (Element {rec['element_no']}) is saved. Choose an action below:")
-        ac1, ac2, ac3 = st.columns(3)
-        if ac1.button("➕ Add Element", type="primary", use_container_width=True):
-            reset_for_next_element(rec)
-            st.rerun()
-        if ac2.button("🆕 New Job", use_container_width=True):
-            reset_for_new_job()
-            st.rerun()
-        if ac3.button("🏠 Main Menu", use_container_width=True):
-            reset_for_new_job()
-            st.session_state.page = "Main Menu"
-            st.rerun()
-
-    # Load lookup tables for Paper Finishes and Standard Paper Sizes
-    finish_rows = run_query("SELECT finish FROM paper_finishes ORDER BY finish", fetch=True) or []
-    finish_list = [r["finish"] for r in finish_rows]
-
-    size_rows = run_query("SELECT paper FROM paper_sizes", fetch=True) or []
-    size_lookup = {r["paper"].strip().lower(): r["paper"].strip() for r in size_rows if r.get("paper")}
-
-    col1, col2 = st.columns(2)
-    with col1:
-        jn_col, _ = st.columns(2)
-        job_no = jn_col.number_input("Job Number", min_value=1, step=1, value=st.session_state.prefill_job, placeholder="Job No...", key=f"jn_{s}")
-        default_title = st.session_state.prefill_title
-        next_el = st.session_state.prefill_el_no
-
-        if job_no and not st.session_state.just_saved:
-            existing = run_query(
-                """SELECT j.title, e.* FROM jobs j JOIN job_elements e ON j.job_no = e.job_no
-                   WHERE j.job_no = %s ORDER BY e.element_no""",
-                (job_no,), fetch=True,
-            )
-            if existing:
-                st.caption(f"Existing Job ({existing[0]['title']}) — adding Element #{len(existing) + 1}")
-                default_title = existing[0]["title"]
-                next_el = len(existing) + 1
-
-        title = st.text_input("Title", value=default_title, key=f"ti_{s}_{job_no}")
-        c_el1, c_el2 = st.columns([1, 2])
-        element_no = c_el1.number_input("Element No", min_value=1, value=next_el, step=1, key=f"en_{s}_{next_el}")
-        element_name = c_el2.text_input("Element Name (e.g. Cover, Text)", key=f"enm_{s}")
-
-        # Paper Weight (number only, auto-appends gsm) & Paper Finish (lookup + Add New)
-        pw_col, fn_col = st.columns(2)
-        paper_raw = pw_col.text_input(
-            "Paper Weight (Number Only, e.g. 130)",
-            placeholder="e.g. 80, 130, 115.5",
-            key=f"pa_{s}",
-        )
-        if paper_raw.strip():
-            ok_w, w_msg = parse_and_format_weight(paper_raw)
-            if ok_w:
-                pw_col.caption(f"Saves as: **{w_msg}**")
-            else:
-                pw_col.warning(w_msg)
-
-        finish_options = ["Please Select..."] + finish_list + ["➕ Add New Finish..."]
-        sel_finish = fn_col.selectbox("Select Paper Finish", finish_options, key=f"fn_{s}")
-        final_finish = ""
-        if sel_finish == "➕ Add New Finish...":
-            new_fin = fn_col.text_input("Enter New Finish Name", key=f"new_fn_{s}").strip()
-            if new_fin:
-                if fn_col.button("Save Finish to List", key=f"save_fn_{s}"):
-                    run_query(
-                        "INSERT INTO paper_finishes (finish) VALUES (%s) ON CONFLICT (finish) DO NOTHING",
-                        (new_fin,),
-                    )
-                    st.success(f"Added '{new_fin}' to finishes list!")
-                    st.rerun()
-                final_finish = new_fin
-        elif sel_finish != "Please Select...":
-            final_finish = sel_finish
-
-        # Paper Size validated against paper_sizes with Custom Size confirmation
-        sz_col, _ = st.columns(2)
-        size_raw = sz_col.text_input("Size (e.g. A4, SRA2)", key=f"sz_{s}")
-        size_clean = size_raw.strip()
-        confirm_custom_size = True
-        if size_clean:
-            matched_size = size_lookup.get(size_clean.lower())
-            if matched_size:
-                size_clean = matched_size
-                if matched_size != size_raw.strip():
-                    sz_col.caption(f"Matched standard size: **{matched_size}**")
-            else:
-                sz_col.warning(f"'{size_clean}' is not in Standard Paper Sizes.")
-                confirm_custom_size = sz_col.checkbox(
-                    f"Confirm '{size_clean}' is a Custom Size",
-                    value=False,
-                    key=f"cust_sz_{s}_{size_clean}",
-                )
-
-        q_col, sc_col = st.columns(2)
-        qty = q_col.number_input("Quantity (QTY)", min_value=0, step=100, value=0, key=f"qt_{s}")
-        sections = sc_col.number_input("Sections", min_value=0, step=1, value=1, key=f"sc_{s}")
-
-    with col2:
-        auto_paper_amt = sections * qty
-        auto_qty_issued = auto_paper_amt + (300 * sections) if qty > 0 else 0
-        m1, m2 = st.columns(2)
-        m1.metric("Auto Paper Amount", f"{auto_paper_amt:,}")
-        m2.metric("Auto Qty Issued (+300/sec)", f"{auto_qty_issued:,}")
-
-        man_calc = st.number_input("Manual Qty Issued Override (0 = Auto)", min_value=0, step=100, value=0, key=f"mc_{s}")
-        final_qty_issued = man_calc if man_calc > 0 else auto_qty_issued
-
-        st.markdown("<div style='height: 92px;'></div>", unsafe_allow_html=True)
-
-        cp1, cp2 = st.columns(2)
-        prd_copies = cp1.number_input("Production Sheet Copies", min_value=1, max_value=20, value=1, key=f"pc_{s}")
-        pap_copies = cp2.number_input("Paper Ticket Copies", min_value=1, max_value=20, value=1, key=f"tc_{s}")
-
-        b1, b2 = st.columns(2)
-        save_print = b1.button("💾 Save & Generate PDF", type="primary", use_container_width=True, disabled=st.session_state.just_saved)
-        save_only = b2.button("💾 Save Without Printing", use_container_width=True, disabled=st.session_state.just_saved)
-
-    if (save_print or save_only) and not st.session_state.just_saved:
-        ok_weight, formatted_paper = parse_and_format_weight(paper_raw)
-        if not job_no or not title.strip():
-            st.error("Please enter both a Job Number and a Title.")
-        elif not ok_weight:
-            st.error(formatted_paper)
-        elif not final_finish:
-            st.error("Please select or enter a Paper Finish.")
-        elif not size_clean:
-            st.error("Please enter a Paper Size.")
-        elif not confirm_custom_size:
-            st.error(f"Please tick the confirmation box to proceed with custom size '{size_clean}'.")
-        else:
-            # If user typed a brand-new finish without clicking Save Finish first, add it automatically
-            if sel_finish == "➕ Add New Finish..." and final_finish:
-                run_query(
-                    "INSERT INTO paper_finishes (finish) VALUES (%s) ON CONFLICT (finish) DO NOTHING",
-                    (final_finish,),
-                )
-
-            run_query(
-                "INSERT INTO jobs (job_no, title, created_by) VALUES (%s, %s, %s) ON CONFLICT (job_no) DO UPDATE SET title = EXCLUDED.title",
-                (job_no, title.strip(), user["username"]),
-            )
-            el_res = run_query(
-                "INSERT INTO job_elements (job_no, element_no, element_name, paper, finish, size, qty, sections, paper_amt, qty_issued) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING element_id",
-                (
-                    job_no,
-                    element_no,
-                    element_name.strip(),
-                    formatted_paper,
-                    final_finish,
-                    size_clean,
-                    str(qty),
-                    sections,
-                    auto_paper_amt,
-                    final_qty_issued,
-                ),
-                fetch=True,
-            )
-            el_id = el_res[0]["element_id"]
-            rec = {
-                "job_no": job_no,
-                "title": title.strip(),
-                "element_no": element_no,
-                "element_name": element_name.strip(),
-                "paper": formatted_paper,
-                "finish": final_finish,
-                "size": size_clean,
-                "qty": str(qty),
-                "qty_issued": final_qty_issued,
-            }
-            st.session_state.just_saved = True
-            st.session_state.last_saved_rec = rec
-
-            if save_print:
-                run_query(
-                    "INSERT INTO print_log (element_id, action_type, reason, prd_copies, pap_copies, actioned_by) VALUES (%s, 'Initial Print', 'Original Job', %s, %s, %s)",
-                    (el_id, prd_copies, pap_copies, user["username"]),
-                )
-                pdf_bytes = generate_combined_tickets_pdf(rec, prd_copies, pap_copies, is_reprint=False)
-                sample_pdf = generate_combined_tickets_pdf(rec, 1, 1, is_reprint=False)
-                st.session_state.last_pdf_bytes = pdf_bytes
-                show_completion_dialog(rec, pdf_bytes, sample_pdf)
-            else:
-                run_query(
-                    "INSERT INTO print_log (element_id, action_type, reason, prd_copies, pap_copies, actioned_by) VALUES (%s, 'Saved (No Print)', 'Saved Only', 0, 0, %s)",
-                    (el_id, user["username"]),
-                )
-                show_completion_dialog(rec, None)
 elif page == "Search & Reprint":
     st.header("Search for Reprint")
     search_job = st.number_input("Enter Job Number to Search", min_value=1, step=1, value=None)
@@ -945,4 +955,3 @@ elif page == "Admin & Maintenance" and user["role"] == "Admin":
                 st.success("All job records cleared.")
             else:
                 st.error("Incorrect password.")
-       
