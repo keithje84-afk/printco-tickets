@@ -14,17 +14,25 @@ st.set_page_config(page_title="The Printco - Job Ticket System", page_icon="🖨
 
 st.markdown(
     """<style>
-    .block-container { padding-top: 1.5rem; padding-bottom: 1rem; }
+    .block-container {
+        max-width: 100% !important;
+        padding-top: 1.5rem;
+        padding-bottom: 1rem;
+        padding-left: 1.5rem !important;
+        padding-right: 1.5rem !important;
+        overflow-x: hidden;
+    }
     div[data-testid="stMetricValue"] { font-size: 1.45rem !important; }
     div[data-testid="stMetricLabel"] p { font-size: 0.85rem !important; }
     ::-webkit-scrollbar { width: 12px; height: 12px; }
     ::-webkit-scrollbar-track { background: #e9ecef; border-radius: 6px; }
     ::-webkit-scrollbar-thumb { background: #6c757d; border-radius: 6px; border: 2px solid #e9ecef; }
     ::-webkit-scrollbar-thumb:hover { background: #343a40; }
-    [data-testid="stAppViewContainer"] [data-stale="true"] { opacity: 1 !important; transition: none !important; }  
+    [data-testid="stAppViewContainer"] [data-stale="true"] { opacity: 1 !important; transition: none !important; }
     </style>""",
     unsafe_allow_html=True,
 )
+
 
 for key, default in [
     ("user", None), ("force_pw_change", False), ("login_attempts", 0),
