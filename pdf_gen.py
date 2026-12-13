@@ -114,6 +114,7 @@ def generate_wastage_report_pdf(title: str, period_text: str, headers: list[str]
     pdf = FPDF(orientation="L", format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
+    title = title.encode("latin-1", "replace").decode("latin-1")
 
     pdf.set_fill_color(35, 110, 45)
     pdf.rect(10, 10, 277, 16, style="F")

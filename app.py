@@ -21,6 +21,7 @@ st.markdown(
     ::-webkit-scrollbar-track { background: #e9ecef; border-radius: 6px; }
     ::-webkit-scrollbar-thumb { background: #6c757d; border-radius: 6px; border: 2px solid #e9ecef; }
     ::-webkit-scrollbar-thumb:hover { background: #343a40; }
+    [data-testid="stAppViewContainer"] [data-stale="true"] { opacity: 1 !important; transition: none !important; }  
     </style>""",
     unsafe_allow_html=True,
 )
@@ -296,7 +297,7 @@ def show_paper_size_drilldown_dialog(picked_size: str, period_text: str, sub_df:
         for r in hierarchical_rows
     ]
     det_pdf = generate_wastage_report_pdf(
-        f"Paper Usage Detail — {picked_size}",
+    f"Paper Usage Detail - {picked_size}",
         period_text,
         list(hier_df.columns),
         pdf_rows,
